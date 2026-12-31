@@ -32,6 +32,55 @@ poetry run system-monitor report --file metrics.csv
 
 The `watch` interval defaults to five seconds and must be finite and positive. It is the delay after each sample. Collecting CPU usage itself takes about one second. Run `poetry run system-monitor --help` to list the available commands and options.
 
+## HTTP API
+
+Start the Flask development server locally after `poetry install`:
+
+```bash
+SYSTEM_MONITOR_DATA_DIR=/tmp/system-monitor-data \
+  poetry run flask --app system_resource_monitor.api:create_app run --host 127.0.0.1 --port 5000
+```
+
+This command is for local development. The API has no authentication; keep it
+bound to localhost. A production server and container deployment are separate
+coursework stages.
+
+`SYSTEM_MONITOR_DATA_DIR` selects the storage directory, created at startup.
+It defaults to the current directory. The CSV filename is `system_metrics.csv`.
+Python callers and tests can instead pass `{"DATA_DIR": path}` to `create_app`.
+Invalid directory configuration fails startup.
+
+| Endpoint | Successful response |
+|---|---|
+| `GET /health` | `200`, `{"status": "ok"}`; process liveness, without testing sensors or storage |
+| `GET /status` | `200`, the current measurement, with the same fields as a CSV sample |
+| `POST /record` | `201`, the collected measurement after it has been appended to CSV |
+| `GET /report` | `200`, `sample_count` and per-resource `average`, `minimum`, and `maximum` percentages under `metrics` |
+
+```bash
+curl http://127.0.0.1:5000/health
+curl http://127.0.0.1:5000/status
+curl -X POST http://127.0.0.1:5000/record
+curl http://127.0.0.1:5000/report
+```
+
+Requests take no body or query parameters; client-supplied measurements and file
+paths are rejected with `400`. Oversized bodies receive `413`. Unsupported
+methods and unknown routes receive JSON `405` and `404` errors respectively.
+A missing report CSV returns `404`; an empty CSV returns `200` with
+`{"sample_count": 0, "metrics": {}}`. Invalid stored data and filesystem failures
+return `500` without exposing internal paths or exception details. Sensor
+unavailability returns `503`. CPU sampling takes about one second for both
+`/status` and `/record`.
+
+CSV readers and writers, including the existing CLI commands, share a
+cross-process sidecar lock (`system_metrics.csv.lock`). Lock acquisition waits
+up to ten seconds; the API returns `503` when storage remains busy. The data
+directory must be writable, including when generating reports. Use local disk
+storage with filesystem locking support, and avoid editing the CSV or deleting
+its lock file while the application is running. CLI commands keep their existing
+paths; point `record --file` and `report --file` at the API's CSV when sharing data.
+
 ## Logging
 
 Diagnostics go to stderr and default to `WARNING`. Place `--log-level` before the command to change the minimum level.

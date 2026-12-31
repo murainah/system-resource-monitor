@@ -16,6 +16,7 @@ build/
 # Generated monitoring data
 system_metrics.csv
 metrics.csv
+*.csv.lock
 
 # Editor files
 .vscode/

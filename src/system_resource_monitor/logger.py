@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 
 from .monitor import get_system_info
+from .storage import csv_lock
 
 logger = logging.getLogger(__name__)
 
@@ -22,24 +23,31 @@ def save_measurement(filename="system_metrics.csv"):
     """
 
     data = get_system_info()
+    append_measurement(data, filename)
+    print(f"Measurement saved to {Path(filename).resolve()}")
+
+
+def append_measurement(data, filename="system_metrics.csv"):
+    """Persist a collected sample without printing CLI output.
+
+    The parent directory must exist. CSV access is serialized across threads
+    and processes; lock acquisition raises filelock.Timeout after ten seconds.
+    Filesystem errors propagate to the caller.
+    """
     filepath = Path(filename)
 
     try:
-        file_exists = filepath.exists() and filepath.stat().st_size > 0
-
-        with filepath.open("a", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(file, fieldnames=data.keys())
-
-            if not file_exists:
-                writer.writeheader()
-
-            writer.writerow(data)
+        with csv_lock(filepath):
+            with filepath.open("a", newline="", encoding="utf-8") as file:
+                writer = csv.DictWriter(file, fieldnames=data.keys())
+                if file.tell() == 0:
+                    writer.writeheader()
+                writer.writerow(data)
     except OSError as error:
         logger.error("Cannot write measurement to %s: %s", filepath, error)
         raise
 
     logger.info("Appended measurement to %s", filepath)
-    print(f"Measurement saved to {filepath.resolve()}")
 
 
 if __name__ == "__main__":
