@@ -8,6 +8,23 @@ permissions:
   contents: read
 
 jobs:
+  validate-release:
+    name: Validate release tag
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Validate tag and package version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python scripts/release_notes.py "$RELEASE_TAG"
+
   analysis:
     name: Code quality and security
     runs-on: ubuntu-24.04
@@ -100,6 +117,77 @@ jobs:
             reports/locked-requirements-*.txt
           if-no-files-found: warn
           retention-days: 14
+
+  release:
+    name: Publish verified release
+    needs: [validate-release, analysis, test-and-build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Validate again and generate release notes
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python scripts/release_notes.py "$RELEASE_TAG" --output "$RUNNER_TEMP/release-notes.md"
+
+      - name: Download verified distributions from this run
+        uses: actions/download-artifact@v8
+        with:
+          name: distributions-python-3.14
+          path: release-assets
+      - name: Download all matrix test reports from this run
+        uses: actions/download-artifact@v8
+        with:
+          pattern: test-report-python-*
+          path: downloaded-reports
+      - name: Download analysis reports from this run
+        uses: actions/download-artifact@v8
+        with:
+          name: analysis-reports
+          path: analysis-reports
+
+      - name: Prepare required release assets
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          test -f "release-assets/system_resource_monitor-${RELEASE_TAG#v}-py3-none-any.whl"
+          test -f "release-assets/system_resource_monitor-${RELEASE_TAG#v}.tar.gz"
+          for version in 3.11 3.12 3.14; do
+            cp "downloaded-reports/test-report-python-$version/pytest.xml" "release-assets/pytest-python-$version.xml"
+          done
+          test -f analysis-reports/gitleaks.json
+          cp analysis-reports/gitleaks.json release-assets/
+          for report in analysis-reports/pip-audit-*.json; do
+            cp "$report" release-assets/
+          done
+
+      - name: Publish once after verification and asset preparation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          remote_commit="$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)"
+          test "$remote_commit" = "$(git rev-parse HEAD)"
+          gh api --paginate "repos/$GH_REPO/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/existing-release-tags"
+          if grep -Fqx -- "$RELEASE_TAG" "$RUNNER_TEMP/existing-release-tags"; then
+            echo "Release already exists; leaving it unchanged."
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" release-assets/* --verify-tag --draft --title "System Resource Monitor ${RELEASE_TAG#v}" --notes-file "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$RELEASE_TAG" --draft=false
 
   test-and-build:
     name: Python ${{ matrix.python-version }}

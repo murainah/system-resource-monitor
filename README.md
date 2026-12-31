@@ -286,8 +286,49 @@ fail the analysis job. The scans still run after a lint failure, and available
 redacted secret and dependency JSON reports are retained as the
 `analysis-reports` artifact for 14 days. Findings require review; none are
 automatically ignored or fixed. The `analysis` and `test-and-build` jobs remain
-independent so a future release workflow can require both. Remote execution
+independent, and release publication requires both to succeed. Remote execution
 and artifact upload must be confirmed on GitHub after pushing.
+
+## Automated releases
+
+After completing TODO 6, the proposed next version is **0.5.0**: it adds the
+HTTP API, container deployment, and delivery automation to 0.4.0. The package
+version is still 0.4.0. When ready, update it with `poetry version 0.5.0`, update
+`CHANGELOG.md` with the reviewed release highlights, verify the project, and
+commit those changes manually. Then create and push the matching tag:
+
+```bash
+git tag -a v0.5.0 -m "System Resource Monitor 0.5.0"
+git push origin main
+git push origin v0.5.0
+```
+
+These are future manual release steps. Do not tag an earlier commit: the tag
+must include the version update and release workflow. Stable tags must use
+`vMAJOR.MINOR.PATCH`, with no leading zeros or prerelease suffixes, and match
+`pyproject.toml` exactly. Other tag formats cannot publish a release.
+
+The same CI workflow runs its full Python matrix and analysis for the tag.
+Only after all jobs succeed does the publication job receive `contents: write`.
+It revalidates the tag/commit, downloads artifacts only from that workflow run,
+and attaches the verified Python 3.14 wheel/source archive, distinctly named
+JUnit reports from all three Python jobs, and security JSON reports. The other
+matrix distributions remain available as CI artifacts.
+
+Release notes list commits since the highest lower stable version tag reachable
+from the tagged commit, excluding the current tag and aliases on the current
+commit. If no older tag exists, notes include the full reachable history.
+`CHANGELOG.md` remains the manually curated version history; generated Git
+notes become the GitHub release description.
+
+Publication is serialized per tag. Existing releases, including drafts, are
+left unchanged on reruns. New releases are created as drafts with their assets
+before publication. If upload or publication fails, review any remaining draft
+and its assets manually; the workflow deliberately does not overwrite it.
+Confirm the three Python jobs, analysis results, release notes, and downloadable
+assets on GitHub after pushing the release tag. Local validation cannot confirm
+remote publication. Repository Actions policies must permit this workflow and
+the release job's scoped write permission; no additional secret is required.
 
 ## Build the package
 
