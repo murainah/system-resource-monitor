@@ -1,0 +1,11 @@
+# Only package inputs enter the build context.
+**
+!Dockerfile
+!.dockerignore
+!pyproject.toml
+!poetry.lock
+!README.md
+!LICENSE
+!src/
+!src/system_resource_monitor/
+!src/system_resource_monitor/*.py

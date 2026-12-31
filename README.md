@@ -81,6 +81,69 @@ storage with filesystem locking support, and avoid editing the CSV or deleting
 its lock file while the application is running. CLI commands keep their existing
 paths; point `record --file` and `report --file` at the API's CSV when sharing data.
 
+## Docker
+
+Install Docker Engine or Docker Desktop and build from the repository root:
+
+```bash
+docker build -t system-resource-monitor:todo6 .
+docker volume create system-monitor-data
+docker run -d --name system-monitor \
+  -p 127.0.0.1:8000:8000 \
+  --mount type=volume,source=system-monitor-data,target=/data \
+  system-resource-monitor:todo6
+```
+
+The image uses Python 3.14 and installs production dependencies from
+`poetry.lock`. Poetry and development tools stay in the build stage. Gunicorn
+runs as UID/GID `10001:10001` with two workers on port 8000. Only package inputs
+are included in the Docker build context.
+
+```bash
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8000/status
+curl -X POST http://127.0.0.1:8000/record
+curl http://127.0.0.1:8000/report
+docker exec system-monitor id
+```
+
+`/data` is writable by the application user. A fresh named volume inherits that
+ownership. To use a subdirectory, add
+`-e SYSTEM_MONITOR_DATA_DIR=/data/measurements` to `docker run` while retaining
+the mount at `/data`. Other volume targets or bind mounts must already be
+writable by UID/GID 10001; the application does not run as root to change their
+permissions. Keep the CSV and its sidecar lock together on the same volume.
+
+Stop gracefully, allowing more time than Gunicorn's 20-second graceful timeout:
+
+```bash
+docker stop --timeout 30 system-monitor
+docker start system-monitor
+curl http://127.0.0.1:8000/report
+```
+
+The named volume retains samples across stops and replacement containers. To
+replace a container, stop it, run `docker rm system-monitor`, and repeat the
+original `docker run` command with the same volume. Removing the volume deletes
+the recorded data.
+
+The CLI remains available inside the image. For example, after stopping the API,
+record or report against the same volume:
+
+```bash
+docker run --rm --mount type=volume,source=system-monitor-data,target=/data \
+  system-resource-monitor:todo6 system-monitor record
+docker run --rm --mount type=volume,source=system-monitor-data,target=/data \
+  system-resource-monitor:todo6 system-monitor report
+```
+
+Measurements describe the resources visible through the container's operating
+system interfaces. CPU and memory readings may reflect shared kernel/WSL values
+rather than container limits; disk usage is for the container's root filesystem.
+These are not a complete host monitoring view. No privileged mode, host PID
+namespace, or host filesystem mounts are required. The API has no
+authentication, so the example publishes its port only on localhost.
+
 ## Logging
 
 Diagnostics go to stderr and default to `WARNING`. Place `--log-level` before the command to change the minimum level.
