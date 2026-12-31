@@ -137,6 +137,79 @@ docker run --rm --mount type=volume,source=system-monitor-data,target=/data \
   system-resource-monitor:todo6 system-monitor report
 ```
 
+## Docker Compose collector
+
+Docker Compose builds the API image and starts two services: the API and a
+separate collector process. The collector calls `http://api:8000/record` over
+the Compose network. Only the API port is published, bound to localhost. Docker
+Engine and the Compose plugin are required.
+
+```bash
+docker compose config
+COLLECTOR_INTERVAL_SECONDS=10 docker compose up --build -d
+docker compose ps
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8000/report
+docker compose logs -f collector
+```
+
+The named `metrics` volume stores `/data/system_metrics.csv` and its lock file.
+The API image creates `/data` owned by UID/GID 10001, so a new named volume is
+writable by the non-root API user. Keep this volume attached to the API service.
+The collector has no storage mount and cannot edit the CSV directly.
+
+| Variable | Default | Description |
+|---|---:|---|
+| `API_PORT` | `8000` | Host port, published on `127.0.0.1` only |
+| `COLLECTOR_INTERVAL_SECONDS` | `30` | Delay after each completed request; must be positive and finite |
+| `COLLECTOR_REQUEST_TIMEOUT_SECONDS` | `5` | Absolute HTTP deadline; greater than zero and at most 5 seconds |
+
+The collector makes one POST per cycle. It does not immediately retry a timed
+out POST because the API may already have saved that sample. For connection or
+server failures, it waits with exponential backoff capped at the larger of 60 seconds and the configured interval, then
+tries again. Successful requests reset the delay to the configured interval.
+The Linux collector bounds each request with a SIGALRM deadline, including DNS and response headers. It runs in the main thread. The five-second maximum fits inside the ten-second Compose shutdown grace period.
+The timeout applies to each request, and the interval starts after the request
+finishes. SIGTERM stops the collector; Gunicorn drains in-flight requests and
+the Compose services allow up to 30 seconds for API shutdown.
+
+Verify collection by waiting longer than one interval and checking that the
+report count increases. To test recovery, stop only the API and observe the
+collector log, then restart the API:
+
+```bash
+docker compose stop api
+docker compose logs --tail=20 collector
+docker compose start api
+curl http://127.0.0.1:8000/health
+docker compose logs -f collector
+curl http://127.0.0.1:8000/report
+```
+
+Stop and restart both services while preserving the named volume:
+
+```bash
+docker compose down
+docker compose up -d
+curl http://127.0.0.1:8000/report
+```
+
+`docker compose down` keeps named volumes. `docker compose down -v` removes the
+recorded data. To verify replacement explicitly, run `docker compose down`,
+then `docker compose up -d` and confirm the prior report count remains before
+the next collector cycle adds another row.
+
+For a complete shutdown, stop the services and remove their containers while
+keeping data:
+
+```bash
+docker compose down
+```
+
+The collector and API see container-visible resource readings. CPU and memory
+may reflect shared kernel/WSL values rather than container limits; disk usage is
+for the API container's root filesystem.
+
 Measurements describe the resources visible through the container's operating
 system interfaces. CPU and memory readings may reflect shared kernel/WSL values
 rather than container limits; disk usage is for the container's root filesystem.
@@ -218,3 +291,13 @@ This project is licensed under the [MIT License](LICENSE).
 [Abubakri Murainah](https://github.com/murainah)
 
 [poetry-install]: https://python-poetry.org/docs/#installation
+
+
+Collector health uses an atomically published progress deadline in `/tmp`.
+Every request attempt, including failures, advances that deadline. Scheduled
+waits include the configured interval or backoff, request timeout, and five
+seconds of scheduling tolerance. Long intervals and API outages stay healthy;
+a missed deadline marks the collector unhealthy. Detection of a stall during a
+long scheduled wait can take until that next expected attempt. Docker probes
+every 15 seconds and requires three failures. An unhealthy status reports the
+problem but does not automatically restart the collector.
