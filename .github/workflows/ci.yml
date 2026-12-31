@@ -8,6 +8,99 @@ permissions:
   contents: read
 
 jobs:
+  analysis:
+    name: Code quality and security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      POETRY_NO_INTERACTION: "1"
+      POETRY_VIRTUALENVS_IN_PROJECT: "true"
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    steps:
+      - name: Check out full history for secret scanning
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+
+      - name: Install Poetry and isolated audit tool
+        run: |
+          python -m pip install poetry==2.5.1
+          python -m venv "$RUNNER_TEMP/audit-env"
+          "$RUNNER_TEMP/audit-env/bin/pip" install pip-audit==2.10.1
+
+      - name: Install locked project dependencies
+        id: dependencies
+        run: |
+          poetry env use python
+          poetry check --lock
+          poetry install --with dev
+          mkdir -p reports
+
+      - name: Run existing Ruff lint and formatting hooks
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: poetry run pre-commit run --all-files
+
+      - name: Install Gitleaks CLI
+        id: gitleaks
+        if: ${{ !cancelled() }}
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          cd "$RUNNER_TEMP/gitleaks"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location "$base/$archive" -o "$archive"
+          curl --fail --silent --show-error --location "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt" -o checksums.txt
+          grep "  $archive\$" checksums.txt | sha256sum --check --strict
+          tar -xzf "$archive" gitleaks
+
+      - name: Scan Git history for secrets with full redaction
+        if: ${{ !cancelled() && steps.gitleaks.outcome == 'success' }}
+        run: |
+          mkdir -p reports
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --log-opts=--all --redact=100 --no-banner --report-format json --report-path reports/gitleaks.json .
+
+      - name: Audit every locked dependency version
+        if: ${{ !cancelled() && steps.dependencies.outcome == 'success' }}
+        run: |
+          python - <<'PY'
+          import tomllib
+          from pathlib import Path
+          lock = tomllib.loads(Path("poetry.lock").read_text())
+          packages = {}
+          for package in lock["package"]:
+              packages.setdefault(package["name"], set()).add(package["version"])
+          for index in range(max(map(len, packages.values()))):
+              entries = [f"{name}=={sorted(versions)[index]}"
+                         for name, versions in sorted(packages.items()) if index < len(versions)]
+              Path(f"reports/locked-requirements-{index}.txt").write_text("\n".join(entries) + "\n")
+          PY
+          status=0
+          for requirements in reports/locked-requirements-*.txt; do
+            report="${requirements/locked-requirements/pip-audit}"
+            "$RUNNER_TEMP/audit-env/bin/pip-audit" --requirement "$requirements" --no-deps --disable-pip --strict --progress-spinner off --format json --output "${report%.txt}.json" || status=1
+          done
+          exit "$status"
+
+      - name: Retain analysis reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: analysis-reports
+          path: |
+            reports/gitleaks.json
+            reports/pip-audit-*.json
+            reports/locked-requirements-*.txt
+          if-no-files-found: warn
+          retention-days: 14
+
   test-and-build:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-24.04

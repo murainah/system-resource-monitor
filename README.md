@@ -271,6 +271,24 @@ test report locally with `poetry run pytest --junitxml=reports/pytest.xml`.
 Local validation does not establish that the remote workflow has run; confirm
 all three jobs and their artifacts after pushing the workflow to GitHub.
 
+The separate `analysis` job runs once on Ubuntu with Python 3.14. It runs the
+existing pre-commit hooks, which already execute Ruff lint and formatting
+checks, so CI does not repeat those commands separately. Gitleaks 8.30.1 scans
+the fetched Git history with full secret redaction, using the free standalone
+CLI. pip-audit 2.10.1 checks every package/version in `poetry.lock`, including
+development dependencies and alternate Python/platform selections, without
+installing or resolving them again. Separate batches cover alternate versions
+of the same package; any failed batch fails the audit. Its isolated environment
+leaves project dependencies unchanged.
+
+Quality failures, detected secrets, vulnerable dependencies, and scanner errors
+fail the analysis job. The scans still run after a lint failure, and available
+redacted secret and dependency JSON reports are retained as the
+`analysis-reports` artifact for 14 days. Findings require review; none are
+automatically ignored or fixed. The `analysis` and `test-and-build` jobs remain
+independent so a future release workflow can require both. Remote execution
+and artifact upload must be confirmed on GitHub after pushing.
+
 ## Build the package
 
 Run `poetry build` to create a wheel (`.whl`) and source distribution (`.tar.gz`) in `dist/`. Run `poetry version` to see the package version.
