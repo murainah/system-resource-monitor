@@ -1,0 +1,7 @@
+{% extends "default/module.html.jinja2" %}
+{% block nav_footer %}
+    {{ super() }}
+    {% set root = "../" * (module.modulename.count(".") + 1) %}
+    <p><a href="{{ root }}index.html">Documentation home</a> ·
+    <a href="{{ root }}usage.html">Usage instructions</a></p>
+{% endblock %}

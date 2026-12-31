@@ -338,13 +338,34 @@ See the [changelog](CHANGELOG.md) for version history.
 
 ## Python reference
 
-After `poetry install`, regenerate the API reference from the package docstrings.
+Expected documentation URL: **https://murainah.github.io/system-resource-monitor/**.
+This is the intended Pages address; publication has not yet been verified.
+
+After `poetry install`, generate the complete site, including every module's API
+reference, this usage guide, the existing tutorial, changelog, and license:
 
 ```bash
-poetry run pdoc -o docs/reference system_resource_monitor
+poetry run python scripts/build_docs.py
+python -m http.server 8080 --bind 127.0.0.1 --directory build/docs
 ```
 
-Open the [reference index](docs/reference/index.html) from your local checkout in a browser.
+Open `http://127.0.0.1:8080/` to preview. Stop the preview server with Ctrl+C.
+Generation imports modules for pdoc inspection; it does not call the application
+factory, collect samples, start services, or require containers. Output stays in
+ignored `build/docs/`. Existing checked-in reference HTML is preserved as an
+earlier coursework snapshot; new generated pages are not committed.
+
+The separate Documentation workflow builds and deploys a Pages artifact on
+pushes to `main` only. Its build job has read-only repository access; only the
+deployment job has `pages: write` and `id-token: write`. Deployment runs are
+serialized through the `github-pages` concurrency group.
+
+In GitHub **Settings → Pages → Build and deployment**, select **GitHub Actions**
+as the source. Permit the Pages actions in repository/organization Actions
+settings. If the `github-pages` environment has deployment branch restrictions,
+allow `main` only and satisfy any required reviewer approvals. Push the workflow
+to `main`, inspect its deployment result, and then verify the expected URL and
+navigation. Feature branches, pull requests, and version tags do not deploy.
 
 ## Project structure
 
