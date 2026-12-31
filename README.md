@@ -249,6 +249,28 @@ poetry run pre-commit install
 poetry run pre-commit run --all-files
 ```
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request using Ubuntu 24.04
+with independent Python 3.11, 3.12, and 3.14 jobs. Python 3.11 is the declared
+minimum; all three versions satisfy the locked dependency requirements. The
+matrix also exercises both lock-file selections for NumPy (2.4.6 before 3.14,
+2.5.4 on 3.14) and pdoc (16.0.0 before 3.14, 15.0.4 on 3.14). Ubuntu provides
+the Unix signals used by the collector and its shutdown regression test.
+
+Each job installs Poetry 2.5.1 and the locked dependencies, runs the complete
+pytest suite, and builds the wheel and source distribution. Poetry downloads
+are cached by operating system, architecture, Python version, and dependency
+file hashes. One failing Python job does not cancel the others.
+
+JUnit reports and distributions appear as separate artifacts for each Python
+version on the GitHub Actions run page, retained for 14 days. Report upload runs
+even after test failures; test and build failures still fail the job. A build
+is attempted after test failures so its result is also visible. Reproduce the
+test report locally with `poetry run pytest --junitxml=reports/pytest.xml`.
+Local validation does not establish that the remote workflow has run; confirm
+all three jobs and their artifacts after pushing the workflow to GitHub.
+
 ## Build the package
 
 Run `poetry build` to create a wheel (`.whl`) and source distribution (`.tar.gz`) in `dist/`. Run `poetry version` to see the package version.

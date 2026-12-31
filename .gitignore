@@ -12,6 +12,7 @@ venv/
 dist/
 build/
 *.egg-info/
+reports/
 
 # Generated monitoring data
 system_metrics.csv
