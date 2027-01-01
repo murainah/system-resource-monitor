@@ -6,10 +6,12 @@ from pathlib import Path
 
 import psutil
 from filelock import Timeout
-from flask import Flask, abort, jsonify, request
+from flask import Flask, abort, current_app, jsonify, request
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from werkzeug.exceptions import HTTPException
 
 from . import logger, monitor, report
+from .metrics import ApplicationMetrics
 
 
 def create_app(config=None):
@@ -29,6 +31,10 @@ def create_app(config=None):
     data_dir = Path(app.config["DATA_DIR"]).expanduser().resolve()
     data_dir.mkdir(parents=True, exist_ok=True)
     metrics_file = data_dir / "system_metrics.csv"
+    metrics = ApplicationMetrics()
+    app.extensions["metrics"] = metrics
+    app.before_request(metrics.start_request)
+    app.after_request(metrics.finish_request)
 
     @app.before_request
     def validate_request():
@@ -60,6 +66,13 @@ def create_app(config=None):
         """Report process liveness without sampling sensors or writing data."""
         return jsonify(status="ok")
 
+    @app.get("/metrics")
+    def metrics_endpoint():
+        """Export existing observations without sampling sensors or writing data."""
+        return app.response_class(
+            generate_latest(metrics.registry), content_type=CONTENT_TYPE_LATEST
+        )
+
     @app.get("/status")
     def status():
         return jsonify(collect_measurement())
@@ -67,7 +80,15 @@ def create_app(config=None):
     @app.post("/record")
     def record():
         measurement = collect_measurement()
-        logger.append_measurement(measurement, metrics_file)
+        try:
+            logger.append_measurement(measurement, metrics_file)
+        except Timeout:
+            metrics.failures.labels("lock_timeout").inc()
+            raise
+        except OSError:
+            metrics.failures.labels("storage").inc()
+            raise
+        metrics.samples.inc()
         return jsonify(measurement), 201
 
     @app.get("/report")
@@ -92,7 +113,11 @@ def create_app(config=None):
 
 def collect_measurement():
     """Use the existing sensors and map collection failures to HTTP 503."""
+    metrics = current_app.extensions["metrics"]
     try:
-        return monitor.get_system_info()
+        measurement = monitor.get_system_info()
     except (OSError, psutil.Error):
+        metrics.failures.labels("sensor").inc()
         abort(503, description="Resource measurement unavailable.")
+    metrics.observe_resources(measurement)
+    return measurement

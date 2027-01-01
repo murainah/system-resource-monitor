@@ -34,7 +34,7 @@ The first automatic sample appears after the API becomes healthy. The API has
 no authentication and is published on localhost only. Both services run as
 UID/GID `10001:10001`; only the API mounts the named `metrics` volume at `/data`.
 Poetry and development tools are excluded from the runtime image. Gunicorn
-serves the API with two workers on port 8000.
+serves the API with one worker and four threads on port 8000.
 
 For a shorter collection interval and detached execution:
 
@@ -167,6 +167,45 @@ filesystem errors return `500`; sensor unavailability and lock timeouts return
 `503`. Errors do not expose internal paths. CSV readers and writers use a
 cross-process lock with a ten-second acquisition timeout. Reporting also needs
 a writable directory for the lock. Use a local filesystem supporting locks.
+
+## Prometheus metrics
+
+`GET /metrics` exports Prometheus text-format observations without sampling
+sensors or accessing CSV storage. After starting Compose:
+
+```bash
+curl http://localhost:8000/metrics
+```
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `http_requests_total` | `endpoint`, `method`, `status` | Completed requests, including HTTP errors |
+| `http_request_duration_seconds` | `endpoint`, `method`, plus histogram `le` | Duration from before validation to response finalization |
+| `resource_samples_total` | None | Successful API CSV writes, counted only after persistence returns |
+| `resource_cpu_usage_percent` | None | Most recently sampled CPU usage |
+| `resource_memory_usage_percent` | None | Most recently sampled memory usage |
+| `resource_disk_usage_percent` | None | Most recently sampled root filesystem usage |
+| `resource_collection_failures_total` | `reason` | Failed operations: `sensor`, `storage`, or `lock_timeout` |
+
+Endpoint labels use matched route templates or `unmatched`; methods outside the
+standard allowlist become `OTHER`. No raw paths, query strings, filenames, or
+exception messages enter labels. Successful GET/HEAD scrapes are excluded from
+request counters and histograms; rejected scrapes are counted. The isolated
+registry exports only application metrics, without default process/GC metrics.
+
+Gauges are NaN until a successful `/status` or `/record` collection, then retain
+the latest observed values even if a subsequent CSV write fails. Scraping does
+not refresh them. Counters start at zero on app startup and reset on process
+restart; `resource_samples_total` is not the historical CSV row count. Samples
+recorded through the independent CLI are not included. The automated collector
+uses the HTTP recording endpoint, so its successful writes are included.
+
+Gunicorn uses **one `gthread` worker with four threads** so all requests and
+scrapes share one thread-safe registry. This preserves overlapping sensor
+sampling while avoiding separate per-worker counters. Keep this worker count;
+multiple processes or replicas would require a separate multiprocess/export
+strategy. Flask app instances each receive their own registry, including tests.
+CSV access retains its existing cross-process locking.
 
 ## Logging and development checks
 

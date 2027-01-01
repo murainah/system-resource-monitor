@@ -37,4 +37,4 @@ USER 10001:10001
 EXPOSE 8000
 STOPSIGNAL SIGTERM
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "2", "--timeout", "30", "--graceful-timeout", "20", "--no-control-socket", "system_resource_monitor.api:create_app()"]
+CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--worker-class", "gthread", "--threads", "4", "--timeout", "30", "--graceful-timeout", "20", "--no-control-socket", "system_resource_monitor.api:create_app()"]
