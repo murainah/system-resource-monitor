@@ -19,7 +19,8 @@ docker compose up --build
 ```
 
 Compose builds the API, starts Prometheus after the API is healthy, and starts
-Grafana after Prometheus is healthy. In another terminal, from the same directory:
+Grafana after Prometheus is healthy. On a fresh volume, Grafana may take about
+a minute to initialize its database. In another terminal, from the same directory:
 
 ```bash
 docker compose ps
@@ -42,7 +43,7 @@ worker and four request threads. Only localhost ports are published. Grafana
 uses anonymous **Viewer** access with no initial admin account or login form;
 no credentials are required or stored in the repository. This is a local
 coursework deployment, not a public authenticated service. Data-source editing
-is disabled, and no dashboard is provisioned at this stage.
+is disabled. The System Resource Monitor dashboard is provisioned automatically.
 
 `prometheus/prometheus.yml` scrapes `http://api:8000/metrics` every five seconds
 with a three-second timeout. The scrape reads existing observations; it does
@@ -81,6 +82,62 @@ settings on commands that recreate containers. For detached execution use
 `docker compose up --build -d`; stop with `docker compose down`. For attached
 execution Ctrl+C stops services; `docker compose down` removes their containers
 and network.
+
+### Grafana dashboard
+
+Open **http://localhost:3000/d/system-resource-monitor/system-resource-monitor**.
+No login, import, or manual data-source setup is required. The dashboard uses
+Prometheus UID `prometheus`, refreshes every five seconds, and initially shows
+the last 15 minutes. Its source is `grafana-dashboard.json`, loaded through
+`grafana/provisioning/dashboards/dashboards.yml` and read-only Compose mounts.
+UI saving is disabled. After editing the source, recreate Grafana with
+`docker compose up -d --force-recreate --wait grafana` to refresh its file mounts.
+
+| Panel | Measurement |
+|---|---|
+| HTTP Request Rate | Requests/second by normalized endpoint |
+| HTTP Request Latency | p50 and p95 in seconds, using histogram bucket rates |
+| Resource Samples Recorded | Estimated successful API writes in the selected time range |
+| HTTP Error Rate | Percentage of requests returning 4xx or 5xx |
+| Application Target Availability | Latest scrape status: UP (`1`) or DOWN (`0`) |
+| Resource Usage | Latest CPU, memory and disk usage percentages |
+
+Counter queries use `rate` or `increase` to account for resets. Rate windows use
+Grafana's `$__rate_interval` with the provisioned five-second scrape interval.
+The sample panel uses `increase` over `$__range`; scrape extrapolation can yield
+fractional estimates, and writes before the first observed counter sample are
+not recoverable. This panel is not the historical CSV row count. Latency
+percentiles are estimates from histogram buckets and need observed requests.
+
+Generate repeatable traffic from another terminal after services are healthy:
+
+```bash
+# Allow initial scrapes before changing counters.
+sleep 10
+for i in $(seq 1 30); do
+  curl --fail --silent --show-error http://localhost:8000/health > /dev/null
+  curl --fail --silent --show-error http://localhost:8000/status > /dev/null
+  curl --fail --silent --show-error -X POST http://localhost:8000/record > /dev/null
+  curl --fail --silent --show-error http://localhost:8000/report > /dev/null
+  # A normal unknown-route response populates the HTTP error percentage.
+  curl --silent --show-error --output /dev/null http://localhost:8000/not-found
+  sleep 1
+done
+curl --fail http://localhost:8000/report
+```
+
+This records 30 additional samples and generates benign 404 responses without
+changing application configuration or stopping services. Use your configured
+`API_PORT` if different. Allow another scrape interval before inspecting panels;
+rate-based charts need at least two observations. Resource gauges update only
+on `/status` or `/record`, and will retain their last values after traffic stops.
+
+For evidence, keep the traffic loop running, open the dashboard URL, choose
+**Last 15 minutes** and five-second refresh, and wait for both latency curves
+and the request series to appear. Capture the dashboard with its title, time
+range, all six panels, nonzero recorded samples, and the green **UP** indicator.
+Hover over HTTP Request Latency to capture both p50 and p95 values if needed.
+Use browser zoom or a second screenshot to keep all panel titles readable.
 
 ### Persistent storage
 
@@ -381,7 +438,8 @@ Neither workflow requires an additional personal access token.
 | `tests/` | Automated regression tests |
 | `Dockerfile`, `docker-compose.yml` | API image and three-service monitoring stack |
 | `docker-compose.todo6.yml` | Preserved API/collector deployment |
-| `prometheus/`, `grafana/provisioning/` | Scraping and data-source configuration |
+| `prometheus/`, `grafana/provisioning/` | Scraping, data-source and dashboard provisioning |
+| `grafana-dashboard.json` | Version-controlled observability dashboard |
 | `.github/workflows/` | CI, analysis, releases, and Pages deployment |
 | `scripts/` | Documentation generation and release validation/notes |
 | `docs/tutorial.md`, `docs/templates/` | Tutorial and pdoc navigation template |

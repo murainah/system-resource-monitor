@@ -63,6 +63,8 @@ services:
       - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     volumes:
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana-dashboard.json:/etc/grafana/dashboards/grafana-dashboard.json:ro
       - grafana-data:/var/lib/grafana
     depends_on:
       prometheus:
@@ -72,7 +74,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
-      start_period: 30s
+      start_period: 90s
     stop_grace_period: 30s
 
 volumes:
