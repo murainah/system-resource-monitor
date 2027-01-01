@@ -139,6 +139,74 @@ range, all six panels, nonzero recorded samples, and the green **UP** indicator.
 Hover over HTTP Request Latency to capture both p50 and p95 values if needed.
 Use browser zoom or a second screenshot to keep all panel titles readable.
 
+### Controlled failure demonstration (under two minutes)
+
+The demonstration uses the existing storage lock, not a special failure
+endpoint. A separate process in the API container holds the same CSV sidecar
+lock. Two sequential recording requests each exceed the normal ten-second
+acquisition timeout and return **503**. They are separated by enough time for
+Prometheus to observe an increase in the newly created error counter series.
+The API and `/metrics` remain available; the target stays **UP** while the HTTP
+error percentage rises.
+
+Prepare **before recording**, using the existing three-service stack:
+
+```bash
+docker compose build api
+docker compose up -d --no-build --wait --wait-timeout 180
+docker compose ps
+curl --fail -X POST http://localhost:8000/record
+curl --fail http://localhost:8000/report
+```
+
+Open http://localhost:3000/d/system-resource-monitor/system-resource-monitor
+with **Last 15 minutes** and **5s** refresh. Stop any other recording loops,
+CLI `watch` commands or clients sharing this CSV so preservation checks can
+compare exact sample counts. Keep the TODO 6 collector deployment separate.
+Run from the repository root with Python 3.11+; host Poetry packages are not
+required for the script:
+
+```bash
+python3 scripts/demonstrate_failure.py
+```
+
+The script respects `COMPOSE_PROJECT_NAME`, `API_PORT` and `GRAFANA_PORT` from
+the shell. Export the same overrides used to start Compose; `.env` values are
+not automatically loaded by Python. The default commands above need no overrides.
+
+The script generates a 25-second successful baseline, holds the lock, checks
+two 503 responses and their trace IDs, waits for Prometheus/Grafana to observe
+the failures, and prints each request's start, storage warning and completion
+JSON logs. It leaves eight seconds to inspect the graph, then releases the lock
+and generates 25 seconds of successful recovery traffic. It verifies the error
+percentage returns to zero, the target
+remains UP, failed requests did not change CSV bytes, the original CSV prefix
+is unchanged, and the final report contains exactly the expected samples.
+It neither edits nor deletes existing measurements or the lock file.
+
+Lock ownership is tied to an open process/file descriptor. Normal completion,
+exceptions, Ctrl+C and SIGTERM send a release byte to the holder and close
+its stdin. An
+independent **45-second watchdog** in the container bounds the temporary lock
+even if the host is killed or disconnects. SIGKILL of the holder also releases
+the OS lock. If interrupted after a POST was sent, allow the in-flight request
+to finish; after early lock release it may succeed and append a valid sample.
+Never delete the sidecar lock to clear contention.
+
+Practical recording sequence (about 90–110 seconds with prebuilt containers):
+
+1. **0–10s:** show three healthy services, an existing report and populated dashboard.
+2. **10–40s:** run the script; show its successful baseline and green UP indicator.
+3. **40–75s:** show both 503 trace IDs, the rising HTTP Error Rate graph, and the
+   JSON start/warning/completion lines sharing one of those IDs.
+4. **75–110s:** show successful recovery, error percentage returning to zero,
+   green UP, and the final sample count and byte-preservation confirmation.
+
+Timings depend on the host and scrape schedule. The rate window at this default
+dashboard range is 20 seconds; wait for its five-second refresh to display the
+last observations. Do not pause recording while holding the lock: the watchdog
+will safely release it.
+
 ### Persistent storage
 
 Named volumes retain API CSV/lock files (`metrics` at `/data`), Prometheus data
@@ -441,7 +509,7 @@ Neither workflow requires an additional personal access token.
 | `prometheus/`, `grafana/provisioning/` | Scraping, data-source and dashboard provisioning |
 | `grafana-dashboard.json` | Version-controlled observability dashboard |
 | `.github/workflows/` | CI, analysis, releases, and Pages deployment |
-| `scripts/` | Documentation generation and release validation/notes |
+| `scripts/` | Documentation, release helpers and bounded lock-failure demonstration |
 | `docs/tutorial.md`, `docs/templates/` | Tutorial and pdoc navigation template |
 | `docs/reference/` | Earlier generated reference snapshot |
 | `pyproject.toml`, `poetry.lock` | Metadata, locked dependencies, Ruff settings |
