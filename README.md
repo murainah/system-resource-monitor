@@ -2,10 +2,11 @@
 
 System Resource Monitor 0.5.0 samples CPU, memory, and root filesystem usage,
 records measurements to CSV, and reports average, minimum, and maximum usage.
-It provides a Python CLI and HTTP API. Docker Compose runs the API alongside an
-independent automated collector.
+It provides a Python CLI and HTTP API. The default Docker Compose stack runs
+exactly three services: the API, Prometheus, and Grafana. The original automated
+collector deployment remains available through `docker-compose.todo6.yml`.
 
-## Run with Docker Compose
+## Run the monitoring stack
 
 Install Docker Engine or Docker Desktop with the Compose plugin. Python and
 Poetry are not required on the host for the container deployment.
@@ -17,8 +18,8 @@ docker compose config
 docker compose up --build
 ```
 
-Compose builds the image, waits for the API health check, and starts the
-collector. In another terminal, from the same directory:
+Compose builds the API, starts Prometheus after the API is healthy, and starts
+Grafana after Prometheus is healthy. In another terminal, from the same directory:
 
 ```bash
 docker compose ps
@@ -26,79 +27,110 @@ curl http://127.0.0.1:8000/health
 curl http://127.0.0.1:8000/status
 curl -X POST http://127.0.0.1:8000/record
 curl http://127.0.0.1:8000/report
-docker compose logs --tail=20 collector
+curl http://127.0.0.1:8000/metrics
 ```
 
-The collector sends a POST to `http://api:8000/record` on the Compose network.
-The first automatic sample appears after the API becomes healthy. The API has
-no authentication and is published on localhost only. Both services run as
-UID/GID `10001:10001`; only the API mounts the named `metrics` volume at `/data`.
-Poetry and development tools are excluded from the runtime image. Gunicorn
-serves the API with one worker and four threads on port 8000.
+| Service | Local URL | Purpose |
+|---|---|---|
+| API | http://localhost:8000 | Resource inspection, recording, reports, metrics |
+| Prometheus | http://localhost:9090 | Five-second scrapes and time-series queries |
+| Grafana | http://localhost:3000 | Provisioned Prometheus data source |
 
-For a shorter collection interval and detached execution:
+Images are pinned to Prometheus **3.17.0** and Grafana **13.4.1**. The API reuses
+its existing production image, running as UID/GID `10001:10001` with one Gunicorn
+worker and four request threads. Only localhost ports are published. Grafana
+uses anonymous **Viewer** access with no initial admin account or login form;
+no credentials are required or stored in the repository. This is a local
+coursework deployment, not a public authenticated service. Data-source editing
+is disabled, and no dashboard is provisioned at this stage.
+
+`prometheus/prometheus.yml` scrapes `http://api:8000/metrics` every five seconds
+with a three-second timeout. The scrape reads existing observations; it does
+not collect or persist new resource samples. Generate traffic with the API
+commands above to populate resource gauges and sample counters.
+
+`grafana/provisioning/datasources/prometheus.yml` automatically provisions the
+default data source with UID `prometheus` at `http://prometheus:9090`. Confirm
+the target at `http://localhost:9090/targets` or query Prometheus directly:
 
 ```bash
-COLLECTOR_INTERVAL_SECONDS=5 docker compose up --build -d
+curl -G http://localhost:9090/api/v1/query \
+  --data-urlencode 'query=up{job="system-resource-monitor"}'
 ```
+
+Check the same target **through Grafana's data source proxy**, without manually
+configuring a data source or supplying credentials:
+
+```bash
+curl -G http://localhost:3000/api/datasources/proxy/uid/prometheus/api/v1/query \
+  --data-urlencode 'query=up{job="system-resource-monitor"}'
+```
+
+A successful result with value `1` means the target is UP. Replace the query
+with `resource_samples_total` to read actual application metrics through Grafana.
+Allow at least one scrape interval after generating traffic.
 
 | Variable | Default | Description |
 |---|---:|---|
-| `API_PORT` | `8000` | Host port, bound to `127.0.0.1` |
-| `COLLECTOR_INTERVAL_SECONDS` | `30` | Positive, finite delay after each request |
-| `COLLECTOR_REQUEST_TIMEOUT_SECONDS` | `5` | Absolute request deadline, greater than zero and at most 5 seconds |
+| `API_PORT` | `8000` | API host port, bound to `127.0.0.1` |
+| `PROMETHEUS_PORT` | `9090` | Prometheus host port, bound to `127.0.0.1` |
+| `GRAFANA_PORT` | `3000` | Grafana host port, bound to `127.0.0.1` |
 
-Set variables in the shell or a local `.env` file. Repeat custom settings on
-subsequent Compose commands that recreate containers. Stop detached services
-with `docker compose down`; for attached execution, Ctrl+C stops them, then
-`docker compose down` removes the containers and network.
+Set these in the shell or a local `.env` file when ports conflict. Repeat custom
+settings on commands that recreate containers. For detached execution use
+`docker compose up --build -d`; stop with `docker compose down`. For attached
+execution Ctrl+C stops services; `docker compose down` removes their containers
+and network.
 
-### Persistent storage and recovery
+### Persistent storage
 
-Samples and their sidecar lock are stored in the named volume, which survives
-container restarts and replacement:
-
-```bash
-curl http://127.0.0.1:8000/report
-docker compose up -d --no-deps --force-recreate api
-# Wait for the API to become healthy, then inspect the retained report.
-docker compose ps
-curl http://127.0.0.1:8000/report
-```
-
-The report retains earlier samples and continues growing as the collector runs.
-`docker compose down` preserves data; `docker compose down -v` deletes it.
-Fresh volumes inherit the image's writable `/data` ownership. Existing volumes
-or bind mounts must be writable by UID/GID 10001. Keep the CSV and lock file
-together, and do not manually edit them while the application is running.
-
-To demonstrate outage recovery:
+Named volumes retain API CSV/lock files (`metrics` at `/data`), Prometheus data
+(`prometheus-data` at `/prometheus`), and Grafana's SQLite database and state
+(`grafana-data` at `/var/lib/grafana`). Fresh volumes inherit writable image
+ownership. Prometheus retains time-series data for seven days.
 
 ```bash
-docker compose stop api
-docker compose logs --tail=20 collector
-docker compose start api
-# Allow time for health checks and the next retry.
-docker compose logs -f collector
+curl http://localhost:8000/report
+docker compose up -d --force-recreate --wait
+curl http://localhost:8000/report
 ```
 
-Failures use exponential backoff capped at the larger of 60 seconds and the
-configured interval. A timed-out POST is not retried immediately because the
-API may already have saved the sample. Success resets the collection interval.
-The collector's progress deadline accounts for scheduled waits and outages;
-missed progress marks it unhealthy. Long intervals can delay stall detection
-until the next expected attempt. Docker requires three failed probes; an
-unhealthy status does not automatically restart the service.
+Previously recorded samples remain. The application's in-memory metric counters
+reset when the API restarts, while Prometheus retains its historical samples.
+`docker compose down` keeps all named volumes; `docker compose down -v` deletes
+their data. Do not edit the CSV or remove its lock while services are running.
 
-The Linux collector uses SIGALRM to bound requests, including DNS and response
-headers. SIGTERM allows an active request to finish or time out within five
-seconds, inside its ten-second shutdown allowance. The API has a 30-second
-shutdown allowance for Gunicorn's 20-second graceful timeout.
+### Original TODO 6 collector deployment
 
-Readings describe container-visible interfaces. CPU/memory may reflect shared
-kernel or WSL values rather than container limits; disk usage is for the API
-container's root filesystem. This is not a complete host monitoring view.
-Privileged mode and host filesystem mounts are not required.
+`docker-compose.todo6.yml` preserves the API and independent collector
+configuration. To run it alongside monitoring, use a separate project and API
+port; this also keeps its data volume separate:
+
+```bash
+API_PORT=8001 COLLECTOR_INTERVAL_SECONDS=5 \
+  docker compose -p system-monitor-todo6 -f docker-compose.todo6.yml up --build -d
+docker compose -p system-monitor-todo6 -f docker-compose.todo6.yml ps
+curl http://localhost:8001/report
+docker compose -p system-monitor-todo6 -f docker-compose.todo6.yml logs --tail=20 collector
+docker compose -p system-monitor-todo6 -f docker-compose.todo6.yml down
+```
+
+The collector posts to `http://api:8000/record` within that project's network.
+`COLLECTOR_INTERVAL_SECONDS` defaults to 30 (positive and finite), and
+`COLLECTOR_REQUEST_TIMEOUT_SECONDS` defaults to 5 (greater than zero, at most 5).
+These variables apply only to the TODO 6 alternative. The default monitoring
+stack has no collector and records samples only on API/CLI commands.
+
+The alternative retains its outage backoff, progress health check, and graceful
+shutdown. Failed requests wait at least the collection interval; exponential
+backoff is capped at the larger of 60 seconds and the interval. Timed-out POSTs
+are not immediately retried because their outcome may already be persisted.
+An unhealthy status does not automatically restart a container.
+
+API storage must be writable by UID/GID 10001, including the sidecar lock.
+Other mounts need compatible ownership. Readings reflect container-visible
+resources: CPU/memory may reflect shared kernel/WSL values, and disk usage is
+for the API root filesystem. They are not a complete host monitoring view.
 
 ## Installation
 
@@ -242,7 +274,7 @@ curl -i -X POST http://localhost:8000/record
 docker logs "$(docker compose ps -q api)" 2>&1 | jq -e -s 'length > 0 and all(.[]; has("timestamp") and has("level") and has("message") and has("trace_id"))'
 # Replace the value with X-Trace-ID returned by curl.
 docker logs "$(docker compose ps -q api)" 2>&1 | jq --arg trace 'REPLACE_WITH_TRACE_ID' 'select(.trace_id == $trace)'
-docker logs "$(docker compose ps -q collector)" 2>&1 | jq .
+docker logs "$(docker compose -p system-monitor-todo6 -f docker-compose.todo6.yml ps -q collector)" 2>&1 | jq .
 ```
 
 ## Logging and development checks
@@ -347,7 +379,9 @@ Neither workflow requires an additional personal access token.
 |---|---|
 | `src/system_resource_monitor/` | CLI, HTTP API, sensors, CSV storage/reporting, collector |
 | `tests/` | Automated regression tests |
-| `Dockerfile`, `docker-compose.yml` | Production image and two-service deployment |
+| `Dockerfile`, `docker-compose.yml` | API image and three-service monitoring stack |
+| `docker-compose.todo6.yml` | Preserved API/collector deployment |
+| `prometheus/`, `grafana/provisioning/` | Scraping and data-source configuration |
 | `.github/workflows/` | CI, analysis, releases, and Pages deployment |
 | `scripts/` | Documentation generation and release validation/notes |
 | `docs/tutorial.md`, `docs/templates/` | Tutorial and pdoc navigation template |
@@ -365,7 +399,7 @@ Neither workflow requires an additional personal access token.
   mounted Docker storage, check UID/GID 10001 permissions.
 - **Port 8000 is occupied:** set `API_PORT=8001` for Compose and use that port in
   curl commands.
-- **Collector reports failures:** inspect `docker compose logs api collector`;
+- **Collector reports failures:** use `docker compose -p system-monitor-todo6 -f docker-compose.todo6.yml logs api collector`;
   recovery can wait for the current backoff period.
 
 ## License and author
