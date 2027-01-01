@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.0
+
+- Added Prometheus request counters, duration histograms, persisted-sample counters, CPU/memory/disk gauges, and bounded collection-failure metrics at `/metrics`.
+- Configured one Gunicorn worker with four threads to share a single metrics registry while preserving concurrent requests and CSV locking.
+- Added structured JSON application and Gunicorn logs with isolated request trace IDs, response correlation headers, and safe exception metadata.
+- Added a three-service monitoring deployment with versioned Prometheus/Grafana images, automatic datasource provisioning, localhost ports, health checks, and persistent volumes; preserved the original API/collector deployment in `docker-compose.todo6.yml`.
+- Provisioned a six-panel Grafana dashboard for request rate, p50/p95 latency, recorded samples, HTTP errors, target availability, and resource usage.
+- Added a bounded CSV-lock contention demonstration that verifies 503 detection, correlated logs, recovery, and existing-data preservation without adding production failure endpoints.
+- Expanded automated coverage to 140 tests, including metrics, concurrent trace isolation, real lock contention, interruption cleanup, and recovery.
+- Updated setup, traffic generation, observability verification, evidence collection, and release instructions while preserving existing CLI and CI/CD functionality.
+
 ## 0.5.0
 
 - Added a Flask HTTP API for health, current measurements, CSV recording, and resource reports while preserving the existing CLI.

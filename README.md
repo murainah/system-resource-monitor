@@ -1,6 +1,6 @@
 # System Resource Monitor
 
-System Resource Monitor 0.5.0 samples CPU, memory, and root filesystem usage,
+System Resource Monitor 0.6.0 samples CPU, memory, and root filesystem usage,
 records measurements to CSV, and reports average, minimum, and maximum usage.
 It provides a Python CLI and HTTP API. The default Docker Compose stack runs
 exactly three services: the API, Prometheus, and Grafana. The original automated
@@ -163,8 +163,8 @@ Open http://localhost:3000/d/system-resource-monitor/system-resource-monitor
 with **Last 15 minutes** and **5s** refresh. Stop any other recording loops,
 CLI `watch` commands or clients sharing this CSV so preservation checks can
 compare exact sample counts. Keep the TODO 6 collector deployment separate.
-Run from the repository root with Python 3.11+; host Poetry packages are not
-required for the script:
+Run from the repository root on Linux, macOS or WSL with Python 3.11+; host
+Poetry packages are not required for the script:
 
 ```bash
 python3 scripts/demonstrate_failure.py
@@ -179,16 +179,15 @@ two 503 responses and their trace IDs, waits for Prometheus/Grafana to observe
 the failures, and prints each request's start, storage warning and completion
 JSON logs. It leaves eight seconds to inspect the graph, then releases the lock
 and generates 25 seconds of successful recovery traffic. It verifies the error
-percentage returns to zero, the target
-remains UP, failed requests did not change CSV bytes, the original CSV prefix
-is unchanged, and the final report contains exactly the expected samples.
+percentage returns to zero, the target remains UP, failed requests did not
+change CSV bytes, the original CSV prefix is unchanged, and the final report
+contains exactly the expected samples.
 It neither edits nor deletes existing measurements or the lock file.
 
 Lock ownership is tied to an open process/file descriptor. Normal completion,
 exceptions, Ctrl+C and SIGTERM send a release byte to the holder and close
-its stdin. An
-independent **45-second watchdog** in the container bounds the temporary lock
-even if the host is killed or disconnects. SIGKILL of the holder also releases
+its stdin. An independent **45-second watchdog** in the container bounds the
+temporary lock even if the host is killed or disconnects. SIGKILL of the holder also releases
 the OS lock. If interrupted after a POST was sent, allow the in-flight request
 to finish; after early lock release it may succeed and append a valid sample.
 Never delete the sidecar lock to clear contention.
@@ -419,10 +418,11 @@ poetry check --lock
 poetry build
 ```
 
-Tests cover sensors, CSV/report behavior, CLI and HTTP commands, concurrency,
-collector recovery and shutdown, and release validation. Unix signal and local
-socket tests require Linux, macOS, or WSL with localhost networking permitted.
-`poetry build` produces the 0.5.0 wheel and source archive under ignored `dist/`.
+The 140 tests cover sensors, CSV/report behavior, CLI/API commands, concurrency,
+metrics, trace isolation, collector shutdown, lock-failure recovery and releases.
+Unix signal and local socket tests require Linux, macOS, or WSL with localhost
+networking permitted.
+`poetry build` produces the 0.6.0 wheel and source archive under ignored `dist/`.
 `poetry version` shows the current package version.
 
 ## CI and security analysis
@@ -445,14 +445,14 @@ and artifacts after pushing; local checks do not prove GitHub execution.
 
 ## Releases
 
-Version **0.5.0** is prepared; see the curated [changelog](CHANGELOG.md).
+Version **0.6.0** is prepared; see the curated [changelog](CHANGELOG.md).
 After reviewing and committing the final changes and verifying CI, manually
 create the corresponding release tag on that commit:
 
 ```bash
 git push origin main
-git tag -a v0.5.0 -m "System Resource Monitor 0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "System Resource Monitor 0.6.0"
+git push origin v0.6.0
 ```
 
 For later releases, use `poetry version <version>`, update the changelog,
@@ -475,8 +475,9 @@ upload or publication manually. Confirm notes and assets on the
 
 ## Documentation
 
-Expected Pages URL: **https://murainah.github.io/system-resource-monitor/**.
-This address has not yet been verified as published.
+Published documentation: **https://murainah.github.io/system-resource-monitor/**.
+A successful Documentation workflow on `main` updates the site to that commit;
+local documentation generation does not publish changes.
 
 ```bash
 poetry run python scripts/build_docs.py
@@ -497,6 +498,29 @@ the workflow's actions under repository/organization policies. If the
 required approvals. Feature branches, pull requests, and tags do not deploy.
 Repository policies must also permit the release job's scoped write permission.
 Neither workflow requires an additional personal access token.
+
+## Submission evidence
+
+Collect evidence from your own running stack after the final commit is pushed.
+Screenshots and videos are manual submission tasks; successful local checks do
+not mean that a video has been recorded or a release published.
+
+| Evidence | Recommended filename | What to show |
+|---|---|---|
+| Required Prometheus metrics | `todo7-01-metrics.png` | TYPE lines and values for request counter, duration histogram and sample counter |
+| Instrumentation commit | `todo7-02-instrumentation-commit.txt` | Commit `4fb286ec982a3166a2d7f8e50d193a77b9687a1f` at this repository's GitHub commit URL, available after push |
+| JSON correlation | `todo7-03-correlated-logs.png` | `docker logs` processed with `jq`; several entries sharing the response's trace ID |
+| Stack and provisioning | `todo7-04-compose-provisioning.png` | Three service names and the datasource/dashboard provider configuration; include their source files |
+| Target availability | `todo7-05-target-up.png` | Green UP in Grafana and a successful Prometheus target query |
+| Populated dashboard | `todo7-06-dashboard.png` | All six panels, including request rate, p50/p95 and recorded samples |
+| Failure/recovery video | `todo7-07-failure-recovery.mp4` | The prebuilt-container sequence above, under two minutes |
+| Pending TODO 6 video | `todo6-compose-demo.mp4` | Original API/collector startup, healthy services, growing report, API responses, retained data after replacement and shutdown |
+
+Use the metric, JSON-log and traffic commands in this README. The source files
+are `docker-compose.yml`, `prometheus/prometheus.yml`, both Grafana provisioning
+YAML files and `grafana-dashboard.json`; the TODO 6 video uses
+`docker-compose.todo6.yml`. Keep evidence outside the checkout and preserve
+named volumes. Both videos remain manual submission requirements.
 
 ## Project structure
 
@@ -519,8 +543,8 @@ Neither workflow requires an additional personal access token.
 
 - **Poetry is missing or rejects dependency groups:** check `poetry --version`
   and follow the [installation guide][poetry-install].
-- **No report data:** run `record`, or wait for the collector; use the same CSV
-  path for recording and reporting.
+- **No report data:** POST `/record` in the default stack, or use CLI `record`.
+  Automatic collection is provided only by the TODO 6 alternative deployment.
 - **CSV writes fail:** ensure the parent directory exists and is writable. For
   mounted Docker storage, check UID/GID 10001 permissions.
 - **Port 8000 is occupied:** set `API_PORT=8001` for Compose and use that port in

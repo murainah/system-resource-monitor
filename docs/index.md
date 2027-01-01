@@ -7,6 +7,6 @@ to CSV, and review resource statistics.
   Docker Compose, configuration, testing and release instructions.
 - [Recording tutorial](tutorial.html): collect samples and interpret reports.
 - [Python API reference](reference/index.html): all modules, including the HTTP
-  API, CSV storage and automated collector.
+  API, CSV storage, automated collector, metrics and structured logging.
 - [Changelog](changelog.html): curated version history.
 - [License](license.html): MIT License.
