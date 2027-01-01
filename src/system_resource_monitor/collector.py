@@ -12,6 +12,8 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from .json_logging import configure_json_logging
+
 logger = logging.getLogger(__name__)
 STOP = threading.Event()
 HEALTH_FILE = Path("/tmp/collector-health.json")
@@ -96,7 +98,10 @@ def run(api_url, interval, timeout, stop=STOP):
 
 def main():
     """Read collector settings and handle container termination gracefully."""
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    if os.environ.get("SYSTEM_MONITOR_JSON_LOGS") == "1":
+        configure_json_logging()
+    else:
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
     signal.signal(signal.SIGINT, lambda *_: STOP.set())
     run(

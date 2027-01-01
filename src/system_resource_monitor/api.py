@@ -11,6 +11,7 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from werkzeug.exceptions import HTTPException
 
 from . import logger, monitor, report
+from .json_logging import begin_request, configure_json_logging, finish_request
 from .metrics import ApplicationMetrics
 
 
@@ -22,6 +23,8 @@ def create_app(config=None):
     startup rather than reporting a healthy but unusable application.
     """
     app = Flask(__name__)
+    if os.environ.get("SYSTEM_MONITOR_JSON_LOGS") == "1":
+        configure_json_logging()
     app.config.from_mapping(
         DATA_DIR=os.environ.get("SYSTEM_MONITOR_DATA_DIR", "."),
         MAX_CONTENT_LENGTH=1024,
@@ -33,6 +36,8 @@ def create_app(config=None):
     metrics_file = data_dir / "system_metrics.csv"
     metrics = ApplicationMetrics()
     app.extensions["metrics"] = metrics
+    app.before_request(begin_request)
+    app.after_request(finish_request)
     app.before_request(metrics.start_request)
     app.after_request(metrics.finish_request)
 
@@ -60,6 +65,11 @@ def create_app(config=None):
     def storage_failure(error):
         app.logger.error("CSV storage operation failed", exc_info=True)
         return jsonify(error="Storage operation failed."), 500
+
+    @app.errorhandler(Exception)
+    def unexpected_failure(error):
+        app.logger.error("Unhandled application exception", exc_info=True)
+        return jsonify(error="Internal server error."), 500
 
     @app.get("/health")
     def health():

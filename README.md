@@ -143,7 +143,7 @@ docker compose exec api system-monitor report
 For local development without Docker:
 
 ```bash
-SYSTEM_MONITOR_DATA_DIR=/tmp/system-monitor-data \
+SYSTEM_MONITOR_JSON_LOGS=1 SYSTEM_MONITOR_DATA_DIR=/tmp/system-monitor-data \
   poetry run flask --app system_resource_monitor.api:create_app run --host 127.0.0.1 --port 5000
 ```
 
@@ -207,12 +207,50 @@ multiple processes or replicas would require a separate multiprocess/export
 strategy. Flask app instances each receive their own registry, including tests.
 CSV access retains its existing cross-process locking.
 
+## JSON service logging and trace IDs
+
+The API, collector, and Gunicorn service logs are single-line JSON in Docker.
+Every entry contains UTC `timestamp`, `level`, `message`, and `trace_id`.
+Request initiation and completion entries include a normalized `endpoint`,
+allowlisted `method`, response `status`, and `duration_seconds` where available.
+
+Each request receives a new server-generated UUID before validation. Its
+`X-Trace-ID` response header matches logs from request handling, resource
+collection, CSV persistence, and Gunicorn access logging. Client-supplied trace
+headers are not trusted. Flask's request-local context isolates the four worker
+threads and is discarded after the request. Server startup, collector, and
+other non-request logs have a null trace ID.
+
+One root JSON handler handles service output; Gunicorn's default handlers are
+replaced to avoid duplicate emissions. Request start, request completion, and
+server access are distinct events. Headers, bodies, raw URLs, and query values
+are not recorded. Gunicorn protocol-error details are replaced with a generic
+message. Exception records include the exception type and stack frame
+file/line/function metadata, without exception values, locals, or source text.
+This keeps potentially sensitive exception details out of logs.
+
+`SYSTEM_MONITOR_JSON_LOGS=1` is set in the runtime image and enables JSON for
+local Flask/collector runs as well. Existing CLI commands keep their normal
+output, including when invoked manually inside a container. Do not mix that
+interactive output into the service log stream.
+
+With the Docker stack running, record a sample and validate actual service logs
+using `jq` on the host:
+
+```bash
+curl -i -X POST http://localhost:8000/record
+docker logs "$(docker compose ps -q api)" 2>&1 | jq -e -s 'length > 0 and all(.[]; has("timestamp") and has("level") and has("message") and has("trace_id"))'
+# Replace the value with X-Trace-ID returned by curl.
+docker logs "$(docker compose ps -q api)" 2>&1 | jq --arg trace 'REPLACE_WITH_TRACE_ID' 'select(.trace_id == $trace)'
+docker logs "$(docker compose ps -q collector)" 2>&1 | jq .
+```
+
 ## Logging and development checks
 
 CLI diagnostics go to stderr, defaulting to `WARNING`. Put `--log-level` before
 the command. DEBUG includes readings, INFO confirms CSV writes, WARNING flags
 usage at or above 90%, ERROR reports file/input failures, and CRITICAL reports
-sensor failures. Logging remains plain text.
+sensor failures. CLI logging and tables retain their existing plain-text format.
 
 ```bash
 poetry run pytest --junitxml=reports/pytest.xml

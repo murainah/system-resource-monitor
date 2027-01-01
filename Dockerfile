@@ -23,6 +23,7 @@ FROM python:3.14-slim-bookworm AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    SYSTEM_MONITOR_JSON_LOGS=1 \
     PATH="/opt/venv/bin:$PATH" \
     SYSTEM_MONITOR_DATA_DIR=/data
 
@@ -37,4 +38,4 @@ USER 10001:10001
 EXPOSE 8000
 STOPSIGNAL SIGTERM
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--worker-class", "gthread", "--threads", "4", "--timeout", "30", "--graceful-timeout", "20", "--no-control-socket", "system_resource_monitor.api:create_app()"]
+CMD ["gunicorn", "--logger-class", "system_resource_monitor.gunicorn_logging.JsonGunicornLogger", "--access-logfile", "-", "--bind", "0.0.0.0:8000", "--workers", "1", "--worker-class", "gthread", "--threads", "4", "--timeout", "30", "--graceful-timeout", "20", "--no-control-socket", "system_resource_monitor.api:create_app()"]
